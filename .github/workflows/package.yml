@@ -1,0 +1,75 @@
+name: Package Graphics
+
+on:
+  # Enable running this workflow manually from the Actions tab
+  workflow_dispatch:
+
+jobs:
+  # Basis-encode the textures, and package them with the models into remastered.wz
+  build-graphics-package:
+    permissions:
+      contents: write  # needed to create release
+    runs-on: ubuntu-latest
+    steps:
+      # Checkout this repo
+      - uses: actions/checkout@v7
+        with:
+          path: data-graphics-remastered
+
+      # Checkout the main Warzone2100/warzone2100 repo, which contains all the CMake build scripts
+      - uses: actions/checkout@v7
+        with:
+          repository: Warzone2100/warzone2100
+          path: warzone2100
+          submodules: recursive
+
+      # Replace warzone2100/data/graphics_overrides/remastered with the latest data-graphics-remastered
+      # (--delete, so a file removed here doesn't stay in the package from the submodule's older commit)
+      - name: Merge latest data-graphics-remastered
+        run: |
+          mkdir -p ./warzone2100/data/graphics_overrides/remastered/
+          rsync -avhW --compress-level=0 --delete --exclude='.git' --progress ./data-graphics-remastered/ ./warzone2100/data/graphics_overrides/remastered/
+          mkdir -p "${GITHUB_WORKSPACE}/build"
+
+      - name: Configure warzone2100 buildsystem
+        working-directory: "${{ github.workspace }}/build"
+        run: |
+          sudo "${GITHUB_WORKSPACE}/warzone2100/get-dependencies_linux.sh" ubuntu
+          cmake -DCMAKE_BUILD_TYPE=Release -DWZ_ENABLE_WARNINGS:BOOL=OFF -DENABLE_DOCS:BOOL=OFF -DWZ_ENABLE_BACKEND_VULKAN:BOOL=OFF -DWZ_ENABLE_BASIS_UNIVERSAL:BOOL=ON -DWZ_DOWNLOAD_PREBUILT_PACKAGES:BOOL=OFF -DWZ_INCLUDE_GRAPHICS_HIGH:BOOL=ON -G"Ninja" "${GITHUB_WORKSPACE}/warzone2100"
+
+      # Build *only* the data_graphics_overrides_high target
+      - name: Build data_graphics_overrides_high target
+        working-directory: "${{ github.workspace }}/build"
+        run: |
+          cmake --build . --target data_graphics_overrides_high
+
+      - name: Upload remastered graphics pack artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: remastered_graphics_pack
+          path: "${{ github.workspace }}/build/data/graphics_overrides/remastered.wz"
+          if-no-files-found: error
+
+      - name: Upload to release
+        env:
+          BUILT_ASSETS_PATH: "${{ github.workspace }}/build/data/graphics_overrides"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Get current release tagName, extract version number
+          set +e
+          last_release_version=0
+          last_release_version="$(gh release --repo "${GITHUB_REPOSITORY}" view --json tagName | jq -r '.tagName' | grep -Po "[1-9][0-9]*$")"
+          # Increment tagName version
+          new_release_version=$((last_release_version + 1))
+          new_release_tagname="v${new_release_version}"
+          # Check the new version doesn't exist
+          gh release --repo "${GITHUB_REPOSITORY}" view "${new_release_tagname}"
+          RESULT=$?
+          if [ $RESULT -eq 0 ]; then
+            # Release already exists!
+            echo "::error ::Release ${new_release_tagname} already exists for repo"
+            exit 1
+          fi
+          set -e
+          # Upload to release
+          gh release --repo "${GITHUB_REPOSITORY}" create "${new_release_tagname}" --notes "remastered.wz: models, and their textures in .ktx2 format" "${BUILT_ASSETS_PATH}/remastered.wz"

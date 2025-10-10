@@ -1,0 +1,7 @@
+SPDX-License-Identifier: CC-BY-SA-3.0+ OR GPL-2.0-or-later
+
+Original ARmod license description:
+
+ARmod is licensed and available under:
+cc-by-sa-3.0 (or, at your discretion, any later version)
+Alternatively, ARmod may be used & distributed under the terms of the GNU General Public License Version 2 or later (the "GPL").
